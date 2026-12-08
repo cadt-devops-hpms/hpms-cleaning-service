@@ -58,7 +58,7 @@ describe('CheckoutConsumer', () => {
     expect(logger.warn).toHaveBeenCalled();
   });
 
-  it('rethrows DB errors so the message is retried, then dead-lettered', async () => {
+  it('rethrows DB errors so POST /events answers 500 and the sender retries', async () => {
     const { tasks, consumer } = setup();
     tasks.createFromCheckout.mockRejectedValue(new Error('db down'));
     await expect(consumer.onCheckedOut(event())).rejects.toThrow('db down');

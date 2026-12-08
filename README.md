@@ -2,10 +2,11 @@
 
 Housekeeping and maintenance tasks for HPMS (guide §7). When a guest checks out, this service creates
 a cleaning task on its own. It tells room-service when a room is clean or a repair is done.
-NestJS 11 · Prisma 6 · PostgreSQL 16 · RabbitMQ 4 (`@golevelup/nestjs-rabbitmq`). Port **3004**.
+NestJS 11 · Prisma 6 · PostgreSQL 16. Port **3004**.
 
 Swagger UI: `http://localhost:3004/tasks/docs` (OpenAPI JSON at `/tasks/docs-json`).
-The `x-api-key` header is declared in Swagger but enforced by Caddy, not here.
+The `x-api-key` header is checked by Caddy under Docker Compose, and by the service itself when
+`API_KEY` is set (Render).
 
 ## Endpoints
 
@@ -40,27 +41,33 @@ Each action is one conditional `UPDATE ... WHERE status IN (...)`. Two concurren
 
 ## Events
 
-| Direction | Routing key | When | Payload |
+| Direction | Event type | When | Payload |
 |---|---|---|---|
 | consumes | `reservation.checked_out` | guest checks out | creates one `CHECKOUT_CLEANING` task, priority `HIGH` |
 | publishes | `cleaning.task.completed` | a cleaning task completes | `taskId, roomId, reservationId, completedBy, completedAt` |
 | publishes | `maintenance.task.created` | `POST /tasks` with `MAINTENANCE` | `taskId, roomId, blocksOccupancy` |
 | publishes | `maintenance.task.resolved` | a maintenance task completes | `taskId, roomId, resolvedAt` |
 
-- **Idempotent consumer:** `Task.triggeredByEventId` is unique, so a redelivered check-out event
-  never creates a second task. Malformed events are logged and acked. DB errors are retried 3 times
-  on `cleaning-service.q`, then dead-lettered to `cleaning-service.dlq`.
+- **How events travel:** reservation-service sends `reservation.checked_out` to our `POST /events`
+  (`src/tasks/events.controller.ts`). We send ours to room-service's `POST /events`
+  (`ROOM_SERVICE_URL`) with `src/common/events/event-delivery.ts`. That runs in the background,
+  in order, with 3 attempts on a network error, timeout or 5xx; the request that caused the event
+  doesn't wait for it.
+- **Idempotent consumer:** `Task.triggeredByEventId` is unique, so a retried check-out event never
+  creates a second task. Malformed events are logged and answer 200. DB errors answer 500, so
+  reservation-service retries.
 - **Correlation:** published events carry the HTTP request's `x-request-id` as `correlationId`
   (`nestjs-cls`). room-service logs it when it applies the event, so one Loki query shows both sides.
-- **Known gap (guide §8.5, cut-list C1):** events are published *after* the DB commit. If the broker
-  is unreachable at that moment, the task is saved but the event is lost, and the room stays `DIRTY` /
+- **Known gap (guide §8.5, cut-list C1):** events are sent *after* the DB commit and are kept only
+  in memory. If room-service stays unreachable for all 3 attempts, or this service restarts first,
+  the task is saved but the event is lost (logged as `Event delivery failed; giving up`), and the room stays `DIRTY` /
   `OUT_OF_SERVICE` until someone fixes it manually (`PATCH /rooms/:id/status`). The transactional
   outbox would close this gap.
 - Cancelling a blocking `MAINTENANCE` task publishes nothing (the guide defines no event for it).
   The room stays `OUT_OF_SERVICE` until it is changed manually.
 
-Without `RABBITMQ_URL` the consumer doesn't run and `EventsPublisher` only logs
-`RabbitMQ disabled: event NOT published`. Tests rely on this.
+Without `ROOM_SERVICE_URL` events are only logged (`ROOM_SERVICE_URL is not set: event NOT
+delivered`). Tests rely on this.
 
 ## Environment
 
@@ -70,7 +77,8 @@ Without `RABBITMQ_URL` the consumer doesn't run and `EventsPublisher` only logs
 | `PORT` | `3004` | HTTP port |
 | `DOCS_PREFIX` | `tasks` | Swagger at `/${DOCS_PREFIX}/docs` |
 | `DATABASE_URL` | `postgresql://cleaning_user:…@localhost:5434/cleaning_db` | Postgres |
-| `RABBITMQ_URL` | `amqp://hpms:…@localhost:5672` | Broker; optional locally, required on the VM |
+| `ROOM_SERVICE_URL` | `http://room-service:3002` | Where our events go (`POST /events`) |
+| `REST_TIMEOUT_MS` | `10000` | Per delivery attempt; `60000` on Render, where services sleep |
 | `TEST_DATABASE_URL` | `…/cleaning_db_test` | Integration tests use it instead of `DATABASE_URL` |
 | `POSTGRES_USER/PASSWORD/DB` | | Read by the local `docker-compose.yml` |
 | `LOG_LEVEL` | `info` | pino level (tests default to `silent`) |
@@ -82,7 +90,6 @@ Copy `.env.example` to `.env` and replace `change-me` with a real password
 
 ```bash
 docker compose up -d --wait                    # Postgres 16 on 127.0.0.1:5434 (cleaning_db + cleaning_db_test)
-docker compose --profile events up -d --wait   # ... plus RabbitMQ (optional; skip if room-service's is running)
 npm install
 npx prisma migrate deploy
 npm run start:dev                              # http://localhost:3004/tasks/docs
@@ -91,7 +98,7 @@ npm run start:dev                              # http://localhost:3004/tasks/doc
 ## Tests
 
 ```bash
-npm test                    # unit: lifecycle table, which event each completion publishes, consumer, retry/DLQ
+npm test                    # unit: lifecycle table, which event each completion publishes, consumer, delivery retries
 npm run test:integration    # real Postgres: ordering, 409s, duplicate + concurrent check-out events,
                             # concurrent completes, correlationId on published events, /metrics
 npm run lint && npx tsc --noEmit

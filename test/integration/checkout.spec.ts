@@ -90,4 +90,11 @@ describe('Check-out consumer (integration)', () => {
     await expect(ctx.consumer.onCheckedOut(evt)).resolves.toBeUndefined();
     expect(await ctx.prisma.task.count()).toBe(0);
   });
+
+  it('POST /events (how reservation-service delivers check-out) creates the task', async () => {
+    const evt = checkedOut();
+    const res = await request(http).post('/events').send(evt).expect(200);
+    expect(res.body).toEqual({ eventId: evt.eventId, eventType: 'reservation.checked_out', handled: true });
+    expect(await ctx.prisma.task.count({ where: { triggeredByEventId: evt.eventId } })).toBe(1);
+  });
 });

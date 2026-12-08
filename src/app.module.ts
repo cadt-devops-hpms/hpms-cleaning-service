@@ -8,7 +8,6 @@ import { HealthModule } from './common/health/health.module';
 import { loggerConfig } from './common/logging/logger.config';
 import { MetricsModule } from './common/metrics/metrics';
 import { PrismaModule } from './common/prisma/prisma.module';
-import { SERVICE } from './tasks/checkout.consumer';
 import { TasksModule } from './tasks/tasks.module';
 
 @Module({
@@ -26,7 +25,7 @@ import { TasksModule } from './tasks/tasks.module';
     PrismaModule,
     HealthModule,
     MetricsModule,
-    EventsModule.forRoot(SERVICE),
+    EventsModule,
     TasksModule,
   ],
 })

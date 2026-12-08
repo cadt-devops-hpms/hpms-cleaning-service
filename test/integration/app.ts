@@ -32,7 +32,7 @@ export interface TestContext {
 }
 
 export async function createTestApp(): Promise<TestContext> {
-  delete process.env.RABBITMQ_URL; // never talk to a real broker from tests
+  delete process.env.ROOM_SERVICE_URL; // never send events to a real service from tests
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(EventsPublisher)
     .useFactory({ factory: (cls: ClsService) => new RecordingPublisher(cls), inject: [ClsService] })
