@@ -8,6 +8,19 @@ Swagger UI: `http://localhost:3004/tasks/docs` (OpenAPI JSON at `/tasks/docs-jso
 The `x-api-key` header is checked by Caddy under Docker Compose, and by the service itself when
 `API_KEY` is set (Render).
 
+## Live deployment
+
+Deployed on [Render](https://render.com) (free plan, Singapore) with its own [Neon](https://neon.tech) PostgreSQL database.
+
+| | URL |
+|---|---|
+| API | https://hpms-cleaning-service.onrender.com/tasks |
+| Swagger UI (docs) | https://hpms-cleaning-service.onrender.com/tasks/docs |
+| OpenAPI JSON | https://hpms-cleaning-service.onrender.com/tasks/docs-json |
+| Health | https://hpms-cleaning-service.onrender.com/health |
+
+Free Render services sleep after 15 idle minutes, so the first request can take about a minute. Writes (`POST`, `PATCH`) need the `X-Api-Key` header.
+
 ## Endpoints
 
 | Method | Path | Success | Errors |
